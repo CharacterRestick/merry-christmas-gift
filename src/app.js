@@ -16,6 +16,7 @@
     var t = clamp((x - a) / (b - a), 0, 1);
     return t * t * (3 - 2 * t);
   }
+  function randRange(a, b) { return a + Math.random() * (b - a); }
   function easeOutCubic(t) { t = clamp(t, 0, 1); return 1 - Math.pow(1 - t, 3); }
   function easeInOutCubic(t) { t = clamp(t, 0, 1); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
   function easeOutQuint(t) { t = clamp(t, 0, 1); return 1 - Math.pow(1 - t, 5); }
@@ -178,6 +179,23 @@
   var tempRainbow = new THREE.Color();
   var STAR_GLOW_BASE = new THREE.Color('#ffc466');
   var STAR_RAY_BASE = new THREE.Color('#ffd78c');
+  var auroraRoot, auroraRibbons = [];
+  var santaRoot, santaModel, santaLegs = [], santaNoseGlow = null;
+  var SANTA_SCALE = 0.82;
+  var SANTA_GIFT_MAX = 24;
+  var santaGifts = [];
+  var santaGiftMeshes = null;
+  var santaFlight = {
+    active: false, elapsed: 0, duration: 10, dir: 1, nextDir: 1, nextAt: 6.4,
+    laughed: false, serial: 0, seed: 0, giftTimer: 0, dustTimer: 0, laughAt: 0.12,
+    start: new THREE.Vector3(), end: new THREE.Vector3(), forward: new THREE.Vector3()
+  };
+  var santaGiftDummy = new THREE.Object3D();
+  var santaGiftActive = 0;
+  var santaDustPalette = [
+    new THREE.Color('#ffe3b0'), new THREE.Color('#fff6e2'),
+    new THREE.Color('#ffb3cf'), new THREE.Color('#ffe2a1')
+  ];
   var hoverItem = null;
   var pointerClient = { x: 0, y: 0, inside: false };
   var pointers = new Map();
@@ -925,6 +943,50 @@
     '}'
   ].join('\n');
 
+  var AURORA_VERT = [
+    'uniform float uTime;',
+    'uniform float uPhase;',
+    'uniform float uAmp;',
+    'uniform float uTwist;',
+    'varying vec2 vUv;',
+    'varying float vWave;',
+    'void main() {',
+    '  vUv = uv;',
+    '  vec3 p = position;',
+    '  float x = position.x;',
+    '  float w1 = sin(x * 0.34 + uTime * 0.21 + uPhase);',
+    '  float w2 = sin(x * 0.78 - uTime * 0.16 + uPhase * 1.9);',
+    '  p.y += (w1 * 0.70 + w2 * 0.24) * uAmp;',
+    '  p.z += sin(x * 0.26 + uTime * 0.13 + uPhase * 1.4) * 0.8;',
+    '  p.z += (uv.y - 0.5) * sin(x * 0.50 + uTime * 0.26 + uPhase * 2.1) * uTwist;',
+    '  vWave = w1;',
+    '  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);',
+    '}'
+  ].join('\n');
+
+  var AURORA_FRAG = [
+    'uniform float uTime;',
+    'uniform float uFinale;',
+    'uniform float uPhase;',
+    'uniform float uOpacity;',
+    'varying vec2 vUv;',
+    'varying float vWave;',
+    'void main() {',
+    '  float edge = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.78, vUv.y);',
+    '  float t = vUv.x;',
+    '  float n1 = 0.5 + 0.5 * sin(t * 31.0 - uTime * 0.27 + uPhase);',
+    '  float n2 = 0.5 + 0.5 * sin(t * 53.0 + uTime * 0.19 + uPhase * 2.3);',
+    '  vec3 col = mix(vec3(0.95, 0.16, 0.38), vec3(1.0, 0.55, 0.16), smoothstep(0.18, 0.82, n1));',
+    '  col = mix(col, vec3(0.16, 0.58, 1.0), smoothstep(0.45, 0.95, n2) * 0.65);',
+    '  float core = pow(max(0.0, 1.0 - abs(vUv.y - 0.5) * 2.0), 1.8);',
+    '  float streak = pow(0.5 + 0.5 * sin(t * 210.0 + vUv.y * 9.0 + uTime * 0.8 + uPhase * 3.0), 6.0);',
+    '  float alpha = edge * (0.15 + core * 0.10 + streak * 0.12) * uOpacity * uFinale;',
+    '  vec3 finalCol = col * (0.60 + core * 0.45 + streak * 0.50);',
+    '  gl_FragColor = vec4(finalCol, alpha);',
+    '  #include <colorspace_fragment>',
+    '}'
+  ].join('\n');
+
   function makePointsMaterial(vert, frag, extraUniforms) {
     var uniforms = {
       uTime: shared.uTime,
@@ -1010,14 +1072,7 @@
       emissive: 0x5a3908, emissiveIntensity: 0.38, envMapIntensity: 1.2
     });
 
-    if (window.XmasSkyFX) {
-      skyFX = window.XmasSkyFX.create(els.skyfx);
-      if (skyFX && skyFX.setSantaCallback) {
-        skyFX.setSantaCallback(function () {
-          if (Audio) Audio.sfxSantaLaugh();
-        });
-      }
-    }
+    if (window.XmasSkyFX) skyFX = window.XmasSkyFX.create(els.skyfx);
 
     buildSky();
     buildMoon();
@@ -1032,6 +1087,8 @@
     buildGifts();
     buildBursts();
     buildGlints();
+    buildAurora();
+    buildSanta();
 
     els.canvas.addEventListener('webglcontextlost', function (e) {
       e.preventDefault();
@@ -2209,6 +2266,406 @@
     scene.add(glintPoints);
   }
 
+  /* --------------------------- 3D aurora ribbons --------------------------- */
+  function makeAuroraGeometry(def) {
+    var segs = def.segs || 160;
+    var positions = new Float32Array((segs + 1) * 2 * 3);
+    var uvs = new Float32Array((segs + 1) * 2 * 2);
+    var indices = [];
+    for (var i = 0; i <= segs; i++) {
+      var u = i / segs;
+      var x = (u - 0.5) * def.length;
+      for (var v = 0; v < 2; v++) {
+        var idx = i * 2 + v;
+        positions[idx * 3] = x;
+        positions[idx * 3 + 1] = (v - 0.5) * def.width;
+        positions[idx * 3 + 2] = 0;
+        uvs[idx * 2] = u;
+        uvs[idx * 2 + 1] = v;
+      }
+      if (i < segs) {
+        var a = i * 2;
+        indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
+      }
+    }
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
+  function buildAurora() {
+    auroraRoot = new THREE.Group();
+    var defs = [
+      { y: 8.58, z: -7.2, width: 1.15, length: 86, phase: 0.3, amp: 0.65, twist: 1.8, opacity: 0.9, segs: 180 },
+      { y: 8.12, z: -6.1, width: 0.80, length: 86, phase: 1.7, amp: 0.55, twist: 1.4, opacity: 0.78, segs: 180 },
+      { y: 8.96, z: -8.2, width: 0.62, length: 86, phase: 3.1, amp: 0.45, twist: 1.0, opacity: 0.66, segs: 180 },
+      { y: 7.78, z: -7.7, width: 0.45, length: 86, phase: 4.4, amp: 0.35, twist: 0.9, opacity: 0.58, segs: 180 }
+    ];
+    for (var i = 0; i < defs.length; i++) {
+      var def = defs[i];
+      var geo = makeAuroraGeometry(def);
+      var mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: shared.uTime,
+          uFinale: shared.uFinale,
+          uPhase: { value: def.phase },
+          uAmp: { value: def.amp },
+          uTwist: { value: def.twist },
+          uOpacity: { value: def.opacity }
+        },
+        vertexShader: AURORA_VERT,
+        fragmentShader: AURORA_FRAG,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false
+      });
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(0, def.y, def.z);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      auroraRoot.add(mesh);
+    }
+    auroraRoot.visible = false;
+    scene.add(auroraRoot);
+  }
+
+  function buildSanta() {
+    santaRoot = new THREE.Group();
+    santaRoot.visible = false;
+    santaRoot.scale.setScalar(SANTA_SCALE);
+    scene.add(santaRoot);
+    santaModel = new THREE.Group();
+    santaRoot.add(santaModel);
+
+    var sphereGeo = new THREE.SphereGeometry(1, 16, 12);
+    var cylGeo = new THREE.CylinderGeometry(1, 1, 1, 8);
+    var boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    var gold = goldMat;
+
+    var matRed = new THREE.MeshStandardMaterial({
+      color: 0xc72d3a, roughness: 0.48, metalness: 0.1,
+      emissive: 0x4a0912, emissiveIntensity: 0.95, envMapIntensity: 0.75
+    });
+    var matRedDark = new THREE.MeshStandardMaterial({
+      color: 0x8b1b27, roughness: 0.55, metalness: 0.08,
+      emissive: 0x2b060b, emissiveIntensity: 0.65
+    });
+    var matWhite = new THREE.MeshStandardMaterial({
+      color: 0xfff4de, roughness: 0.78, metalness: 0.0,
+      emissive: 0x2d2118, emissiveIntensity: 0.32
+    });
+    var matBrown = new THREE.MeshStandardMaterial({
+      color: 0x5b3236, roughness: 0.72, metalness: 0.06,
+      emissive: 0x1d0f0f, emissiveIntensity: 0.55, envMapIntensity: 0.45
+    });
+    var matBrownDark = new THREE.MeshStandardMaterial({
+      color: 0x3f2528, roughness: 0.78, metalness: 0.04,
+      emissive: 0x170b0b, emissiveIntensity: 0.45
+    });
+    var matMuzzle = new THREE.MeshStandardMaterial({
+      color: 0x70423d, roughness: 0.78, metalness: 0.02,
+      emissive: 0x1c0d0b, emissiveIntensity: 0.35
+    });
+    var matSkin = new THREE.MeshStandardMaterial({
+      color: 0xf1b28c, roughness: 0.62, metalness: 0.0,
+      emissive: 0x2c1209, emissiveIntensity: 0.35
+    });
+    var matTan = new THREE.MeshStandardMaterial({
+      color: 0xd69c59, roughness: 0.56, metalness: 0.16,
+      emissive: 0x3b240c, emissiveIntensity: 0.5
+    });
+    var matSack = new THREE.MeshStandardMaterial({
+      color: 0xb68048, roughness: 0.86, metalness: 0.0,
+      emissive: 0x241408, emissiveIntensity: 0.4
+    });
+    var matGreen = new THREE.MeshStandardMaterial({
+      color: 0x245b45, roughness: 0.72, metalness: 0.05,
+      emissive: 0x0c2118, emissiveIntensity: 0.4
+    });
+    var matBlue = new THREE.MeshStandardMaterial({
+      color: 0x3568c2, roughness: 0.5, metalness: 0.1,
+      emissive: 0x0c1b38, emissiveIntensity: 0.4
+    });
+    var matNose = new THREE.MeshStandardMaterial({
+      color: 0xff5552, roughness: 0.38, metalness: 0.0,
+      emissive: 0xff2424, emissiveIntensity: 2.2
+    });
+    var matDark = new THREE.MeshBasicMaterial({ color: 0x1b1110 });
+
+    function addBall(parent, x, y, z, sx, sy, sz, mat) {
+      var mesh = new THREE.Mesh(sphereGeo, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(sx, sy, sz);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    function addBox(parent, x, y, z, sx, sy, sz, mat, rx, ry, rz) {
+      var mesh = new THREE.Mesh(boxGeo, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(sx, sy, sz);
+      mesh.rotation.set(rx || 0, ry || 0, rz || 0);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    function addTube(parent, ax, ay, az, bx, by, bz, radius, mat) {
+      var from = new THREE.Vector3(ax, ay, az);
+      var to = new THREE.Vector3(bx, by, bz);
+      var dir = to.clone().sub(from);
+      var len = dir.length();
+      var mesh = new THREE.Mesh(cylGeo, mat);
+      mesh.position.copy(from).add(to).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      mesh.scale.set(radius, len, radius);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    function addTorus(parent, x, y, z, radius, tube, mat, rx, ry, rz, sx, sy, sz) {
+      var mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 6, 18), mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(rx || 0, ry || 0, rz || 0);
+      if (sx != null) mesh.scale.set(sx, sy, sz);
+      parent.add(mesh);
+      return mesh;
+    }
+
+    function addStar(parent, x, y, z, radius, depth, mat, flip) {
+      var shape = new THREE.Shape();
+      for (var i = 0; i < 10; i++) {
+        var r = i % 2 === 0 ? radius : radius * 0.45;
+        var a = -Math.PI / 2 + i * Math.PI / 5;
+        var px = Math.cos(a) * r;
+        var py = Math.sin(a) * r;
+        if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
+      }
+      shape.closePath();
+      var mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: false }), mat);
+      mesh.position.set(x, y, z);
+      if (flip) mesh.rotation.y = Math.PI;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    /* ----- reindeer ----- */
+    var reindeer = new THREE.Group();
+    santaModel.add(reindeer);
+
+    addBall(reindeer, 0.95, 0.0, 0, 0.58, 0.38, 0.35, matBrown);
+    addBall(reindeer, 1.34, 0.08, 0, 0.32, 0.34, 0.31, matBrown);
+    addTube(reindeer, 1.35, 0.05, 0, 1.82, 0.5, 0, 0.19, matBrown);
+    addBall(reindeer, 1.93, 0.56, 0, 0.28, 0.24, 0.22, matBrown);
+    addBall(reindeer, 2.16, 0.48, 0, 0.16, 0.13, 0.14, matMuzzle);
+    addBall(reindeer, 2.31, 0.48, 0, 0.075, 0.075, 0.075, matNose);
+    addBall(reindeer, 2.0, 0.61, 0.17, 0.03, 0.04, 0.03, matDark);
+    addBall(reindeer, 2.0, 0.61, -0.17, 0.03, 0.04, 0.03, matDark);
+    addTube(reindeer, 1.84, 0.75, 0.14, 1.66, 0.9, 0.2, 0.055, matBrownDark);
+    addTube(reindeer, 1.84, 0.75, -0.14, 1.66, 0.9, -0.2, 0.055, matBrownDark);
+    addBall(reindeer, 0.34, 0.02, 0, 0.11, 0.13, 0.09, matBrownDark);
+    addBall(reindeer, 0.95, 0.31, 0, 0.27, 0.1, 0.25, matGreen);
+    addBox(reindeer, 0.95, 0.33, 0, 0.34, 0.03, 0.04, gold, 0, 0, 0);
+
+    function addAntler(side) {
+      addTube(reindeer, 1.91, 0.73, side * 0.11, 1.82, 0.98, side * 0.17, 0.028, matTan);
+      addTube(reindeer, 1.82, 0.98, side * 0.17, 1.68, 1.22, side * 0.23, 0.025, matTan);
+      addTube(reindeer, 1.83, 0.96, side * 0.17, 1.58, 1.08, side * 0.25, 0.022, matTan);
+      addTube(reindeer, 1.79, 1.12, side * 0.2, 1.58, 1.28, side * 0.27, 0.02, matTan);
+      addTube(reindeer, 1.86, 0.93, side * 0.15, 2.08, 1.04, side * 0.26, 0.022, matTan);
+      addTube(reindeer, 1.75, 1.07, side * 0.2, 1.9, 1.25, side * 0.28, 0.02, matTan);
+    }
+    addAntler(1);
+    addAntler(-1);
+
+    var collar = addTorus(reindeer, 1.32, 0.08, 0, 0.31, 0.033, matRed, 0, Math.PI / 2, 0);
+    addBall(reindeer, 1.32, -0.28, 0.12, 0.06, 0.06, 0.06, gold);
+
+    var noseGlowMat = new THREE.SpriteMaterial({
+      map: glowTex, color: 0xff493b, transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    santaNoseGlow = new THREE.Sprite(noseGlowMat);
+    santaNoseGlow.scale.set(0.72, 0.72, 0.72);
+    santaNoseGlow.position.set(2.31, 0.48, 0.08);
+    reindeer.add(santaNoseGlow);
+
+    function addLeg(x, z, far, phase) {
+      var hip = new THREE.Group();
+      hip.position.set(x, -0.14, z);
+      reindeer.add(hip);
+      addTube(hip, 0, 0, 0, 0, -0.42, 0, 0.06, far ? matBrownDark : matBrown);
+      var knee = new THREE.Group();
+      knee.position.set(0, -0.43, 0);
+      hip.add(knee);
+      addTube(knee, 0, 0, 0, 0, -0.36, 0, 0.048, far ? matBrownDark : matBrown);
+      addBall(knee, 0, -0.4, 0, 0.075, 0.055, 0.065, matDark);
+      santaLegs.push({ hip: hip, knee: knee, phase: phase });
+    }
+    addLeg(0.62, -0.2, true, Math.PI);
+    addLeg(0.62, 0.2, false, 0);
+    addLeg(1.36, -0.2, true, 0);
+    addLeg(1.36, 0.2, false, Math.PI);
+
+    /* ----- sleigh body ----- */
+    var sleigh = new THREE.Group();
+    santaModel.add(sleigh);
+
+    var shape = new THREE.Shape();
+    shape.moveTo(-2.08, 0.22);
+    shape.bezierCurveTo(-1.9, 0.3, -1.62, 0.12, -1.28, 0.1);
+    shape.bezierCurveTo(-0.95, 0.08, -0.58, 0.12, -0.32, 0.3);
+    shape.bezierCurveTo(-0.1, 0.46, 0.03, 0.3, 0.02, 0.1);
+    shape.bezierCurveTo(0.01, -0.12, -0.12, -0.34, -0.38, -0.42);
+    shape.lineTo(-1.82, -0.42);
+    shape.bezierCurveTo(-2.04, -0.32, -2.17, -0.06, -2.08, 0.22);
+    var bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.72, bevelEnabled: true, bevelSize: 0.035, bevelThickness: 0.035, bevelSegments: 2, steps: 1
+    });
+    var body = new THREE.Mesh(bodyGeo, matRed);
+    body.position.z = -0.36;
+    sleigh.add(body);
+
+    function addRunner(z) {
+      var points = [
+        new THREE.Vector3(-2.28, -0.72, z),
+        new THREE.Vector3(-1.8, -0.82, z),
+        new THREE.Vector3(-1.1, -0.86, z),
+        new THREE.Vector3(-0.5, -0.84, z),
+        new THREE.Vector3(-0.08, -0.72, z),
+        new THREE.Vector3(0.16, -0.48, z),
+        new THREE.Vector3(0.02, -0.38, z),
+        new THREE.Vector3(-0.1, -0.43, z)
+      ];
+      var curve = new THREE.CatmullRomCurve3(points);
+      var geo = new THREE.TubeGeometry(curve, 40, 0.036, 5, false);
+      sleigh.add(new THREE.Mesh(geo, gold));
+    }
+    addRunner(0.32);
+    addRunner(-0.32);
+
+    for (var si = 0; si < 2; si++) {
+      var sz = si === 0 ? 0.32 : -0.32;
+      for (var sx = 0; sx < 3; sx++) {
+        var strutX = -1.75 + sx * 0.55;
+        addTube(sleigh, strutX, -0.4, sz, strutX, -0.82, sz, 0.022, gold);
+      }
+    }
+
+    var railPts = [
+      [-2.07, 0.23], [-1.85, 0.21], [-1.55, 0.13], [-1.25, 0.11],
+      [-0.9, 0.1], [-0.56, 0.15], [-0.31, 0.3], [-0.1, 0.43], [0.02, 0.3]
+    ];
+    for (var ri = 0; ri < 2; ri++) {
+      var rz = ri === 0 ? 0.375 : -0.375;
+      var railPoints = [];
+      for (var rp = 0; rp < railPts.length; rp++) railPoints.push(new THREE.Vector3(railPts[rp][0], railPts[rp][1], rz));
+      var railCurve = new THREE.CatmullRomCurve3(railPoints);
+      sleigh.add(new THREE.Mesh(new THREE.TubeGeometry(railCurve, 36, 0.022, 5, false), gold));
+    }
+
+    addStar(sleigh, -1.15, 0.02, 0.372, 0.18, 0.024, gold, false);
+    addStar(sleigh, -1.15, 0.02, -0.396, 0.18, 0.024, gold, true);
+
+    /* ----- sack of gifts ----- */
+    addBall(sleigh, -1.83, 0.18, 0, 0.3, 0.37, 0.28, matSack);
+    addTorus(sleigh, -1.83, 0.43, 0, 0.16, 0.034, matTan, Math.PI / 2, 0, 0);
+    addBox(sleigh, -1.96, 0.56, 0.11, 0.18, 0.16, 0.18, matRed, 0.25, 0.25, 0.1);
+    addBox(sleigh, -1.73, 0.54, 0.02, 0.2, 0.17, 0.2, matGreen, -0.18, 0.4, -0.1);
+    addBox(sleigh, -1.86, 0.54, -0.11, 0.16, 0.15, 0.16, matBlue, 0.35, -0.25, 0.18);
+    addBox(sleigh, -1.66, 0.53, 0.18, 0.15, 0.14, 0.15, gold, 0.2, 0.7, 0.15);
+
+    /* ----- Santa ----- */
+    addBall(sleigh, -1.38, 0.18, 0, 0.29, 0.36, 0.26, matRed);
+    addBall(sleigh, -1.2, 0.16, 0.2, 0.09, 0.25, 0.07, matWhite);
+    addTorus(sleigh, -1.38, 0.09, 0, 0.265, 0.03, matDark, Math.PI / 2, 0, 0, 1, 1, 0.9);
+    addBox(sleigh, -1.31, 0.09, 0.27, 0.1, 0.085, 0.035, gold, 0, 0, 0);
+    addBall(sleigh, -1.36, 0.66, 0.02, 0.18, 0.18, 0.18, matSkin);
+    addBall(sleigh, -1.32, 0.47, 0.11, 0.23, 0.19, 0.16, matWhite);
+    addBall(sleigh, -1.34, 0.38, 0.15, 0.13, 0.12, 0.11, matWhite);
+    addBall(sleigh, -1.2, 0.56, 0.16, 0.065, 0.035, 0.035, matWhite);
+    addBall(sleigh, -1.16, 0.63, 0.13, 0.05, 0.05, 0.05, matNose);
+    addBall(sleigh, -1.24, 0.7, 0.19, 0.026, 0.032, 0.024, matDark);
+    addBall(sleigh, -1.24, 0.7, -0.15, 0.026, 0.032, 0.024, matDark);
+    addBall(sleigh, -1.44, 0.67, 0.16, 0.06, 0.08, 0.05, matWhite);
+    addBall(sleigh, -1.31, 0.3, 0.255, 0.025, 0.025, 0.02, gold);
+    addBall(sleigh, -1.31, 0.2, 0.265, 0.025, 0.025, 0.02, gold);
+    addTube(sleigh, -1.16, 0.33, 0.1, -0.89, 0.34, 0.19, 0.07, matRed);
+    addBall(sleigh, -0.89, 0.34, 0.19, 0.07, 0.07, 0.07, matWhite);
+    addBall(sleigh, -0.83, 0.34, 0.2, 0.055, 0.055, 0.055, matDark);
+
+    var hat = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.32, 12), matRed);
+    hat.position.set(-1.37, 0.98, 0);
+    hat.rotation.z = 0.32;
+    sleigh.add(hat);
+    addTorus(sleigh, -1.35, 0.84, 0, 0.18, 0.045, matWhite, Math.PI / 2, 0, 0);
+    addBall(sleigh, -1.425, 1.15, 0.02, 0.06, 0.06, 0.06, matWhite);
+
+    /* ----- reins ----- */
+    function addRein(handX, handY, handZ, headX, headY, headZ) {
+      var curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(handX, handY, handZ),
+        new THREE.Vector3(0.2, -0.2, 0),
+        new THREE.Vector3(headX, headY, headZ)
+      );
+      sleigh.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 22, 0.014, 4, false), gold));
+    }
+    addRein(-0.88, 0.35, 0.2, 1.34, 0.17, 0.14);
+    addRein(-0.88, 0.35, 0.14, 1.34, 0.17, -0.14);
+
+    /* ----- warm aura + gifts ----- */
+    var auraMat = new THREE.SpriteMaterial({
+      map: glowTex, color: 0xffad72, transparent: true, opacity: 0.13,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    var aura = new THREE.Sprite(auraMat);
+    aura.scale.set(4.6, 2.8, 1);
+    aura.position.set(0.4, -0.1, 0);
+    santaModel.add(aura);
+
+    var giftBodyMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.46, metalness: 0.12,
+      emissive: 0x241110, emissiveIntensity: 0.42
+    });
+    var giftRibbonMat = new THREE.MeshStandardMaterial({
+      color: 0xffd27a, roughness: 0.3, metalness: 0.55,
+      emissive: 0x5a3908, emissiveIntensity: 0.6
+    });
+    var giftBody = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.72, 1), giftBodyMat, SANTA_GIFT_MAX);
+    var giftRibbonV = new THREE.InstancedMesh(new THREE.BoxGeometry(0.13, 0.76, 1.03), giftRibbonMat, SANTA_GIFT_MAX);
+    var giftRibbonH = new THREE.InstancedMesh(new THREE.BoxGeometry(1.03, 0.13, 1.03), giftRibbonMat, SANTA_GIFT_MAX);
+    santaGiftMeshes = { body: giftBody, ribbonV: giftRibbonV, ribbonH: giftRibbonH };
+    var dummy = new THREE.Object3D();
+    dummy.scale.setScalar(0);
+    dummy.updateMatrix();
+    for (var gi = 0; gi < SANTA_GIFT_MAX; gi++) {
+      giftBody.setMatrixAt(gi, dummy.matrix);
+      giftRibbonV.setMatrixAt(gi, dummy.matrix);
+      giftRibbonH.setMatrixAt(gi, dummy.matrix);
+      giftBody.setColorAt(gi, new THREE.Color(0xffffff));
+      santaGifts.push({
+        active: false, index: gi,
+        pos: new THREE.Vector3(), vel: new THREE.Vector3(),
+        rot: new THREE.Euler(), spin: new THREE.Vector3(),
+        age: 0, life: 0, size: 0, color: new THREE.Color()
+      });
+    }
+    var gmeshes = [giftBody, giftRibbonV, giftRibbonH];
+    for (var gm = 0; gm < gmeshes.length; gm++) {
+      gmeshes[gm].instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      gmeshes[gm].instanceMatrix.needsUpdate = true;
+      gmeshes[gm].frustumCulled = false;
+      gmeshes[gm].visible = false;
+      scene.add(gmeshes[gm]);
+    }
+    if (giftBody.instanceColor) giftBody.instanceColor.needsUpdate = true;
+  }
+
   /* --------------------------- burst particles --------------------------- */
   var BURST_MAX = 760;
   var burstState = {
@@ -2429,6 +2886,13 @@
     state.finaleScheduled = true;
     state.finaleT = 0;
     state.complete = true;
+    if (auroraRoot) auroraRoot.visible = true;
+    santaFlight.active = false;
+    santaFlight.elapsed = 0;
+    santaFlight.nextDir = 1;
+    santaFlight.nextAt = 6.4;
+    santaFlight.laughed = false;
+    if (santaRoot) santaRoot.visible = false;
     updateWishUI();
     showToast('心愿圆满，圣诞树完全体已解锁 ✨', 3600);
     setTipVisible(false);
@@ -3975,6 +4439,175 @@
     camera.updateMatrixWorld();
   }
 
+  function setSantaPosition(progress) {
+    santaRoot.position.lerpVectors(santaFlight.start, santaFlight.end, progress);
+    santaRoot.position.y += Math.sin(progress * Math.PI) * 0.14
+      + Math.sin(progress * Math.PI * 6 + santaFlight.seed) * 0.035;
+    santaRoot.position.z += Math.sin(progress * Math.PI) * 0.18;
+  }
+
+  function animateSanta() {
+    var run = visualTime * 9.2 + santaFlight.seed;
+    for (var i = 0; i < santaLegs.length; i++) {
+      var leg = santaLegs[i];
+      leg.hip.rotation.z = Math.sin(run + leg.phase) * 0.42;
+      leg.knee.rotation.z = Math.max(0, Math.sin(run + leg.phase + 0.8)) * 0.46;
+    }
+    santaModel.position.y = Math.sin(run * 1.3) * 0.022;
+    santaModel.rotation.z = Math.cos(run * 0.6) * 0.015;
+    if (santaNoseGlow) santaNoseGlow.material.opacity = 0.75 + 0.18 * Math.sin(visualTime * 4.2 + santaFlight.seed);
+  }
+
+  function startSantaFlight(progress) {
+    if (!santaRoot) return;
+    var p0 = clamp(progress || 0, 0, 1);
+    camera.updateMatrixWorld();
+    santaFlight.dir = santaFlight.nextDir;
+    santaFlight.nextDir = -santaFlight.nextDir;
+    santaFlight.seed = Math.random() * TAU;
+    santaFlight.giftTimer = 0.1;
+    santaFlight.dustTimer = 0.05;
+    santaFlight.serial++;
+
+    var portrait = camera.aspect < 0.85;
+    var center = new THREE.Vector3(0, TREE.starY + (portrait ? 1.18 : 0.42), 0.9);
+    var right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    right.y = 0;
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0); else right.normalize();
+    var view = center.clone().applyMatrix4(camera.matrixWorldInverse);
+    var depth = Math.max(2, -view.z);
+    var halfHeight = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * depth;
+    var halfWidth = halfHeight * camera.aspect;
+    var travel = halfWidth + 3.2;
+    santaFlight.start.copy(center).addScaledVector(right, -travel * santaFlight.dir);
+    santaFlight.end.copy(center).addScaledVector(right, travel * santaFlight.dir);
+    santaFlight.forward.copy(right).multiplyScalar(santaFlight.dir).normalize();
+    santaFlight.duration = clamp((travel * 2) / 2.25, 8.5, 14.5);
+    santaFlight.elapsed = santaFlight.duration * p0;
+    santaFlight.laughed = p0 >= santaFlight.laughAt;
+    santaFlight.active = true;
+    santaRoot.visible = true;
+    santaRoot.rotation.y = Math.atan2(-santaFlight.forward.z, santaFlight.forward.x);
+    setSantaPosition(p0);
+    animateSanta();
+  }
+
+  function spawnSantaGift3D() {
+    if (!santaGiftMeshes) return;
+    var slot = null;
+    for (var i = 0; i < santaGifts.length; i++) {
+      if (!santaGifts[i].active) { slot = santaGifts[i]; break; }
+    }
+    if (!slot) return;
+    var local = new THREE.Vector3(randRange(-1.93, -1.65), randRange(0.38, 0.6), randRange(0.02, 0.25));
+    local.applyMatrix4(santaModel.matrixWorld);
+    var colors = [0xde454c, 0x2f9b6d, 0xf0bf52, 0x3f78d6, 0xd667a2];
+    slot.active = true;
+    slot.age = 0;
+    slot.life = randRange(4.4, 6.4);
+    slot.size = randRange(0.27, 0.40);
+    slot.pos.copy(local);
+    slot.vel.copy(santaFlight.forward).multiplyScalar(randRange(0.6, 1.5));
+    slot.vel.y = randRange(-0.2, 0.45);
+    slot.vel.x += randRange(-0.12, 0.12);
+    slot.vel.z += randRange(-0.25, 0.25);
+    slot.rot.set(randRange(0, TAU), randRange(0, TAU), randRange(0, TAU));
+    slot.spin.set(randRange(-2.2, 2.2), randRange(-2.2, 2.2), randRange(-2.2, 2.2));
+    slot.color.setHex(colors[(Math.random() * colors.length) | 0]);
+    santaGiftMeshes.body.setColorAt(slot.index, slot.color);
+    if (santaGiftMeshes.body.instanceColor) santaGiftMeshes.body.instanceColor.needsUpdate = true;
+    var meshes = [santaGiftMeshes.body, santaGiftMeshes.ribbonV, santaGiftMeshes.ribbonH];
+    for (var m = 0; m < meshes.length; m++) meshes[m].visible = true;
+    santaGiftActive++;
+    emitBurst(local, santaDustPalette, 3, 0.45, { life: 0.5, upward: 0.05, spread: 0.85 });
+  }
+
+  function spawnSantaDust3D() {
+    if (!santaModel) return;
+    var local = new THREE.Vector3(randRange(-2.15, 1.8), randRange(-0.3, 0.6), randRange(-0.3, 0.3));
+    local.applyMatrix4(santaModel.matrixWorld);
+    emitBurst(local, santaDustPalette, 1, 0.35, { life: 0.55, upward: 0.02, spread: 0.8 });
+  }
+
+  function updateSantaGifts(dt) {
+    if (!santaGiftMeshes) return;
+    var meshes = [santaGiftMeshes.body, santaGiftMeshes.ribbonV, santaGiftMeshes.ribbonH];
+    if (santaGiftActive <= 0) {
+      for (var m0 = 0; m0 < meshes.length; m0++) meshes[m0].visible = false;
+      return;
+    }
+    var any = false;
+    for (var i = 0; i < santaGifts.length; i++) {
+      var slot = santaGifts[i];
+      if (!slot.active) continue;
+      slot.age += dt;
+      slot.vel.y -= 0.82 * dt;
+      slot.pos.addScaledVector(slot.vel, dt);
+      slot.rot.x += slot.spin.x * dt;
+      slot.rot.y += slot.spin.y * dt;
+      slot.rot.z += slot.spin.z * dt;
+      var dead = slot.age >= slot.life || slot.pos.y < 0.25;
+      if (dead) {
+        slot.active = false;
+        santaGiftActive = Math.max(0, santaGiftActive - 1);
+        santaGiftDummy.position.set(0, 0, 0);
+        santaGiftDummy.rotation.set(0, 0, 0);
+        santaGiftDummy.scale.setScalar(0);
+        santaGiftDummy.updateMatrix();
+        for (var md = 0; md < meshes.length; md++) meshes[md].setMatrixAt(slot.index, santaGiftDummy.matrix);
+        continue;
+      }
+      var fade = Math.min(1, slot.age / 0.15) * Math.min(1, (slot.life - slot.age) / 0.65);
+      var sc = slot.size * Math.max(0, fade);
+      santaGiftDummy.position.copy(slot.pos);
+      santaGiftDummy.rotation.copy(slot.rot);
+      santaGiftDummy.scale.setScalar(sc);
+      santaGiftDummy.updateMatrix();
+      for (var ma = 0; ma < meshes.length; ma++) meshes[ma].setMatrixAt(slot.index, santaGiftDummy.matrix);
+      any = true;
+    }
+    for (var mv = 0; mv < meshes.length; mv++) {
+      meshes[mv].visible = any;
+      meshes[mv].instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  function updateSanta(dt) {
+    if (!santaRoot) return;
+    if (state.finale) {
+      if (!santaFlight.active && state.finaleT >= santaFlight.nextAt) startSantaFlight(0);
+      if (santaFlight.active) {
+        santaFlight.elapsed += dt;
+        var p = clamp(santaFlight.elapsed / santaFlight.duration, 0, 1);
+        if (!santaFlight.laughed && p >= santaFlight.laughAt) {
+          santaFlight.laughed = true;
+          if (Audio) Audio.sfxSantaLaugh();
+        }
+        setSantaPosition(p);
+        animateSanta();
+        santaRoot.updateMatrixWorld(true);
+        if (p > 0.03 && p < 0.97) {
+          santaFlight.giftTimer -= dt;
+          santaFlight.dustTimer -= dt;
+          if (santaFlight.giftTimer <= 0) {
+            spawnSantaGift3D();
+            santaFlight.giftTimer = randRange(0.28, 0.55);
+          }
+          if (santaFlight.dustTimer <= 0) {
+            spawnSantaDust3D();
+            santaFlight.dustTimer = randRange(0.06, 0.13);
+          }
+        }
+        if (p >= 1) {
+          santaFlight.active = false;
+          santaRoot.visible = false;
+          santaFlight.nextAt = state.finaleT + randRange(11, 17);
+        }
+      }
+    }
+    updateSantaGifts(dt);
+  }
+
   function update(dt) {
     visualTime += dt;
     state.elapsed += dt;
@@ -4045,6 +4678,7 @@
     }
 
     updateCamera(dt);
+    updateSanta(dt);
     updateMoon();
     updateGlints();
   }
@@ -4068,6 +4702,23 @@
       if (glintPoints) {
         saved.push([glintPoints, glintPoints.visible]);
         glintPoints.visible = true;
+      }
+      if (auroraRoot) {
+        saved.push([auroraRoot, auroraRoot.visible]);
+        auroraRoot.visible = true;
+      }
+      if (santaRoot) {
+        saved.push([santaRoot, santaRoot.visible]);
+        santaRoot.visible = true;
+      }
+      if (santaGiftMeshes) {
+        var giftMeshes = [santaGiftMeshes.body, santaGiftMeshes.ribbonV, santaGiftMeshes.ribbonH];
+        for (var globalIndex = 0; globalIndex < giftMeshes.length; globalIndex++) {
+          if (giftMeshes[globalIndex]) {
+            saved.push([giftMeshes[globalIndex], giftMeshes[globalIndex].visible]);
+            giftMeshes[globalIndex].visible = true;
+          }
+        }
       }
       renderer.compile(scene, camera);
       for (var s = 0; s < saved.length; s++) saved[s][0].visible = saved[s][1];
@@ -4180,6 +4831,19 @@
       glints: glintPoints,
       glintCount: function () { return glintGeo ? glintGeo.drawRange.count : 0; },
       finale: function () { return { finale: state.finale, finaleT: state.finaleT, uFinale: shared.uFinale.value }; },
+      aurora: auroraRoot,
+      santa: santaFlight,
+      santaRoot: santaRoot,
+      santaGifts: santaGifts,
+      startSantaFlight: startSantaFlight,
+      camera3: camera,
+      project: function (x, y, z) { return projectToScreen(new THREE.Vector3(x, y, z)); },
+      advance: function (seconds) {
+        var total = Math.max(0, seconds || 0);
+        var steps = Math.min(900, Math.max(1, Math.ceil(total / 0.05)));
+        var step = total / steps;
+        for (var stepIndex = 0; stepIndex < steps; stepIndex++) update(step);
+      },
       pick: pickItem,
       toggleCamera: toggleCamera,
       stopCamera: stopCamera,
