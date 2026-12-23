@@ -1010,7 +1010,14 @@
       emissive: 0x5a3908, emissiveIntensity: 0.38, envMapIntensity: 1.2
     });
 
-    if (window.XmasSkyFX) skyFX = window.XmasSkyFX.create(els.skyfx);
+    if (window.XmasSkyFX) {
+      skyFX = window.XmasSkyFX.create(els.skyfx);
+      if (skyFX && skyFX.setSantaCallback) {
+        skyFX.setSantaCallback(function () {
+          if (Audio) Audio.sfxSantaLaugh();
+        });
+      }
+    }
 
     buildSky();
     buildMoon();

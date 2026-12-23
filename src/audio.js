@@ -69,6 +69,7 @@
   var mode = 'idle';
   var switchTimer = null;
   var useLegacyGain = true;
+  var santaLaughs = 0;
 
   function makeNoise(seconds) {
     var len = Math.floor(ctx.sampleRate * seconds);
@@ -677,6 +678,124 @@
     o.stop(t + 1.4);
   }
 
+  function sfxSantaLaugh() {
+    if (!sfxGuarded()) return;
+    santaLaughs++;
+    var t = ctx.currentTime + 0.04;
+
+    // Let the laugh lead for a moment: duck the festive track gently.
+    if (mode === 'festive' && festiveBus) {
+      var now = ctx.currentTime;
+      var bg = festiveBus.gain;
+      bg.cancelScheduledValues(now);
+      bg.setValueAtTime(Math.max(0.0001, bg.value), now);
+      bg.linearRampToValueAtTime(0.58, now + 0.18);
+      bg.setValueAtTime(0.58, now + 1.8);
+      bg.linearRampToValueAtTime(1, now + 2.9);
+    }
+
+    // Sleigh bells and a soft arrival whoosh.
+    var jingle = [96, 100, 103, 100, 96, 103, 108, 103];
+    for (var j = 0; j < jingle.length; j++) {
+      bell(t + 0.02 + j * 0.075, jingle[j], 0.030 - j * 0.0015, {
+        dest: sfxBus, rev: sfxRevIn, decay: 0.5, pan: (j % 2 ? 0.28 : -0.28)
+      });
+    }
+    whoosh(t - 0.1, 0.95, 0.040, sfxBus, sfxRevIn, 620, 2800);
+
+    // A warm, synthesised "ho ho ho!" built from glottal sources and
+    // parallel vowel formants (a band-limited cartoon Santa voice).
+    var syllables = [
+      { at: 0.26, dur: 0.30, f0: 132, gain: 0.20, pan: -0.12, shift: 1.00 },
+      { at: 0.65, dur: 0.29, f0: 120, gain: 0.22, pan: 0.10, shift: 0.98 },
+      { at: 1.03, dur: 0.31, f0: 110, gain: 0.23, pan: -0.06, shift: 0.96 },
+      { at: 1.41, dur: 0.52, f0: 96, gain: 0.20, pan: 0.08, shift: 0.94 }
+    ];
+    for (var s = 0; s < syllables.length; s++) {
+      (function (syl) {
+        var start = t + syl.at;
+        var env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, start);
+        env.gain.linearRampToValueAtTime(1, start + 0.04);
+        env.gain.setValueAtTime(1, start + syl.dur * 0.46);
+        env.gain.exponentialRampToValueAtTime(0.0001, start + syl.dur);
+
+        var osc = ctx.createOscillator();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(syl.f0, start);
+        osc.frequency.exponentialRampToValueAtTime(syl.f0 * 0.82, start + syl.dur);
+        var sub = ctx.createOscillator();
+        sub.type = 'triangle';
+        sub.frequency.setValueAtTime(syl.f0 * 0.5, start);
+        sub.frequency.exponentialRampToValueAtTime(syl.f0 * 0.42, start + syl.dur);
+        var vib = ctx.createOscillator();
+        vib.frequency.value = 5.4 + s * 0.25;
+        var vibGain = ctx.createGain();
+        vibGain.gain.value = syl.f0 * 0.018;
+        vib.connect(vibGain);
+        vibGain.connect(osc.frequency);
+        osc.connect(env);
+        sub.connect(env);
+
+        // breathy onset / air around the vowel
+        var breath = ctx.createBufferSource();
+        breath.buffer = noiseBuffer;
+        breath.loop = true;
+        var bf = ctx.createBiquadFilter();
+        bf.type = 'bandpass';
+        bf.frequency.value = 1250 * syl.shift;
+        bf.Q.value = 0.7;
+        var bgain = ctx.createGain();
+        bgain.gain.value = 0.18;
+        breath.connect(bf);
+        bf.connect(bgain);
+        bgain.connect(env);
+
+        var mix = ctx.createGain();
+        mix.gain.value = 1;
+        var formants = [
+          { f: 440 * syl.shift, q: 3.8, g: 0.95 },
+          { f: 850 * syl.shift, q: 5.2, g: 0.5 },
+          { f: 2500 * syl.shift, q: 7.0, g: 0.16 }
+        ];
+        for (var f = 0; f < formants.length; f++) {
+          var bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.value = formants[f].f;
+          bp.Q.value = formants[f].q;
+          var fg = ctx.createGain();
+          fg.gain.value = formants[f].g;
+          env.connect(bp);
+          bp.connect(fg);
+          fg.connect(mix);
+        }
+        var body = ctx.createBiquadFilter();
+        body.type = 'lowpass';
+        body.frequency.value = 380;
+        body.Q.value = 0.55;
+        var bodyGain = ctx.createGain();
+        bodyGain.gain.value = 0.55;
+        env.connect(body);
+        body.connect(bodyGain);
+        bodyGain.connect(mix);
+
+        var out = ctx.createGain();
+        out.gain.value = syl.gain;
+        mix.connect(out);
+        connectOut(out, sfxBus, sfxRevIn, syl.pan);
+
+        osc.start(start);
+        sub.start(start);
+        vib.start(start);
+        breath.start(start, Math.random() * 1.1);
+        osc.stop(start + syl.dur + 0.04);
+        sub.stop(start + syl.dur + 0.04);
+        vib.stop(start + syl.dur + 0.04);
+        breath.stop(start + syl.dur + 0.04);
+      })(syllables[s]);
+    }
+  }
+
   function sfxGift(variant) {
     if (!sfxGuarded()) return;
     var t = ctx.currentTime + 0.01;
@@ -770,7 +889,8 @@
       calmRunning: !!(calmEngine && calmEngine.running),
       festiveRunning: !!(festiveEngine && festiveEngine.running),
       calmBpm: 72,
-      festiveBpm: 132
+      festiveBpm: 132,
+      santaLaughs: santaLaughs
     };
   }
 
@@ -790,6 +910,7 @@
     sfxExpand: sfxExpand,
     sfxComplete: sfxComplete,
     sfxFinale: sfxFinale,
+    sfxSantaLaugh: sfxSantaLaugh,
     getState: getState
   };
 })(window);

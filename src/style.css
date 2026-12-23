@@ -1714,7 +1714,7 @@ body.is-hovering #openBtn {
   }
 }
 
-/* 手机 / 竖屏平板：完全体字幕放在顶部，与心形星座上下呼应 */
+/* 手机 / 竖屏平板：完全体字幕放在顶部，与天上的圣诞老人、极光丝带呼应 */
 @media (max-width: 899px) {
   .finale-title {
     left: 50%;
