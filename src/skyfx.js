@@ -50,9 +50,12 @@
         cx = w * 0.76; cy = h * 0.30;
         R = Math.max(34, Math.min(h * 0.22, w * 0.11));
       } else if (aspect < 0.85) {
-        // portrait phones: a crown above the tree
-        cx = w * 0.5; cy = h * 0.178;
-        R = Math.min(w * 0.235, h * 0.098);
+        // portrait phones: leave the top strip for the finale typography,
+        // then hang the heart like a crown above the star
+        var topReserved = Math.min(134, Math.max(124, h * 0.155));
+        R = Math.min(w * 0.22, h * 0.084);
+        cx = w * 0.5;
+        cy = topReserved + R * 0.89;
       } else {
         // desktop / tablet landscape: upper-right sky
         cx = w * 0.745; cy = h * 0.245;

@@ -502,6 +502,13 @@ body.is-started .bottom-ui {
   letter-spacing: 0.08em;
 }
 
+.wish-panel.is-hint .wish-panel__caption {
+  display: block;
+  color: rgba(255, 233, 192, 0.72);
+  text-shadow: 0 0 18px rgba(255, 190, 100, 0.22);
+  animation: hintBreath 2.8s ease-in-out infinite;
+}
+
 .tip {
   max-width: 92vw;
   margin: 0;
@@ -905,6 +912,87 @@ body.is-started .bottom-ui {
   transform: translate(-50%, 0) scale(1);
 }
 
+/* ---------- 完全体中英文字幕 ---------- */
+.finale-title {
+  position: absolute;
+  z-index: 15;
+  left: clamp(34px, 4.8vw, 92px);
+  top: 48%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: max-content;
+  max-width: min(34vw, 460px);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(calc(-50% + 16px));
+  transition:
+    opacity 1.2s ease,
+    transform 1.4s cubic-bezier(0.22, 0.61, 0.36, 1),
+    visibility 1.2s;
+}
+
+.finale-title.is-show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(-50%);
+}
+
+.finale-title__line {
+  display: block;
+  width: 74px;
+  height: 1px;
+  margin: 0 0 14px;
+  background: linear-gradient(90deg, rgba(255, 221, 160, 0.9), rgba(255, 221, 160, 0));
+}
+
+.finale-title__cn {
+  display: block;
+  padding-left: 0.04em;
+  color: transparent;
+  background: linear-gradient(100deg, #fff7e3 0%, #ffd88e 22%, #ffb1cd 45%, #ffe7b2 67%, #fff7e3 100%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  font-family: var(--font-serif);
+  font-size: clamp(40px, 3.8vw, 64px);
+  font-weight: 700;
+  line-height: 1.14;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  opacity: 0;
+  filter:
+    drop-shadow(0 0 26px rgba(255, 177, 110, 0.28))
+    drop-shadow(0 2px 14px rgba(0, 0, 0, 0.35));
+}
+
+.finale-title.is-show .finale-title__cn {
+  animation:
+    finaleTitleIn 1.7s cubic-bezier(0.22, 0.61, 0.36, 1) both,
+    finaleShine 6.5s linear 1.7s infinite;
+}
+
+.finale-title__en {
+  display: block;
+  margin-top: 12px;
+  padding-left: 0.16em;
+  color: rgba(255, 235, 203, 0.8);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(10px, 0.95vw, 13px);
+  line-height: 1.2;
+  letter-spacing: 0.52em;
+  white-space: nowrap;
+  opacity: 0;
+  text-shadow: 0 0 20px rgba(255, 186, 110, 0.22);
+}
+
+.finale-title.is-show .finale-title__en {
+  animation: finaleTitleEn 1.4s ease 0.8s both;
+}
+
 /* ---------- 封面 ---------- */
 .cover {
   position: absolute;
@@ -1237,6 +1325,37 @@ body.is-hovering #openBtn {
 @keyframes finaleBar {
   from { background-position: 0% 50%; }
   to { background-position: 220% 50%; }
+}
+
+@keyframes finaleTitleIn {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.97);
+    filter: blur(7px) drop-shadow(0 0 26px rgba(255, 177, 110, 0.28));
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter:
+      blur(0)
+      drop-shadow(0 0 26px rgba(255, 177, 110, 0.28))
+      drop-shadow(0 2px 14px rgba(0, 0, 0, 0.35));
+  }
+}
+
+@keyframes finaleShine {
+  0% { background-position: 200% center; }
+  100% { background-position: -200% center; }
+}
+
+@keyframes finaleTitleEn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes hintBreath {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 1; }
 }
 
 /* ---------- 响应式 ---------- */
@@ -1595,6 +1714,40 @@ body.is-hovering #openBtn {
   }
 }
 
+/* 手机 / 竖屏平板：完全体字幕放在顶部，与心形星座上下呼应 */
+@media (max-width: 899px) {
+  .finale-title {
+    left: 50%;
+    top: calc(62px + var(--safe-top));
+    align-items: center;
+    width: 92vw;
+    max-width: 92vw;
+    text-align: center;
+    transform: translate(-50%, 10px);
+  }
+  .finale-title.is-show {
+    transform: translate(-50%, 0);
+  }
+  .finale-title__line {
+    width: 84px;
+    margin: 0 auto 9px;
+    background: linear-gradient(90deg, transparent, rgba(255, 221, 160, 0.85), transparent);
+  }
+  .finale-title__cn {
+    padding-left: 0.09em;
+    font-size: clamp(27px, 8.4vw, 42px);
+    letter-spacing: 0.09em;
+    text-align: center;
+  }
+  .finale-title__en {
+    margin-top: 7px;
+    padding-left: 0.36em;
+    font-size: clamp(8.5px, 2.2vw, 11px);
+    letter-spacing: 0.36em;
+    text-align: center;
+  }
+}
+
 /* 横屏手机：把心愿面板靠左收窄，避免挡住树根与礼物 */
 @media (max-height: 640px) and (orientation: landscape) {
   .wish-panel {
@@ -1620,6 +1773,40 @@ body.is-hovering #openBtn {
     margin-top: 5px;
     font-size: 9px;
   }
+  .wish-panel.is-hint .wish-panel__caption {
+    margin-top: 5px;
+    font-size: 9px;
+  }
+  .finale-title {
+    left: clamp(20px, 4vw, 54px);
+    top: 42%;
+    align-items: flex-start;
+    width: max-content;
+    max-width: 58vw;
+    text-align: left;
+    transform: translateY(calc(-50% + 10px));
+  }
+  .finale-title.is-show {
+    transform: translateY(-50%);
+  }
+  .finale-title__line {
+    width: 58px;
+    margin: 0 0 8px;
+    background: linear-gradient(90deg, rgba(255, 221, 160, 0.85), transparent);
+  }
+  .finale-title__cn {
+    padding-left: 0;
+    font-size: clamp(23px, 3.6vw, 34px);
+    letter-spacing: 0.1em;
+    text-align: left;
+  }
+  .finale-title__en {
+    margin-top: 6px;
+    padding-left: 0.1em;
+    font-size: clamp(8px, 1.2vw, 10px);
+    letter-spacing: 0.32em;
+    text-align: left;
+  }
 }
 
 /* 减少动态偏好：关闭纯装饰动画，保留核心交互 */
@@ -1633,10 +1820,18 @@ body.is-hovering #openBtn {
   .cta__spark,
   .start-btn__star,
   .wish-panel__spark,
+  .wish-panel.is-hint .wish-panel__caption,
+  .wish-panel.is-finale .wish-panel__bar i,
+  .finale-title.is-show .finale-title__cn,
+  .finale-title.is-show .finale-title__en,
   .ctrl-btn.is-pulsing {
     animation: none !important;
   }
   .cover__snow i {
     opacity: 0.45;
+  }
+  .finale-title.is-show .finale-title__cn,
+  .finale-title.is-show .finale-title__en {
+    opacity: 1 !important;
   }
 }

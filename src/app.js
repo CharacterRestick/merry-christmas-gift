@@ -63,7 +63,8 @@
     wishBar: $('#wishBar'),
     wishCats: $('#wishCats'),
     wishCaption: $('#wishCaption'),
-    toast: $('#toast')
+    toast: $('#toast'),
+    finaleTitle: $('#finaleTitle')
   };
 
   function fatal(message, err) {
@@ -172,7 +173,11 @@
   var ripples = [];
   var reflectionRoot, needleReflection, lightReflection;
   var finalePoints, finaleMat;
+  var glintPoints, glintGeo, glintMat, glintCapacity = 0;
   var goldMat, goldRibbonMat;
+  var tempRainbow = new THREE.Color();
+  var STAR_GLOW_BASE = new THREE.Color('#ffc466');
+  var STAR_RAY_BASE = new THREE.Color('#ffd78c');
   var hoverItem = null;
   var pointerClient = { x: 0, y: 0, inside: false };
   var pointers = new Map();
@@ -227,14 +232,17 @@
         chips[i].classList.toggle('is-done', p.done >= p.total);
       }
     }
-    if (els.wishPanel) els.wishPanel.classList.toggle('is-finale', !!state.finale);
+    if (els.wishPanel) {
+      els.wishPanel.classList.toggle('is-finale', !!state.finale);
+      els.wishPanel.classList.toggle('is-hint', !state.finale);
+    }
     if (els.wishTitle) {
       els.wishTitle.textContent = state.finale ? '完全体已解锁' : (state.finaleScheduled ? '心愿已圆满' : '心愿收集');
     }
     if (els.wishCaption) {
       els.wishCaption.textContent = state.finale
         ? 'Merry Christmas · 愿所有心愿都在今夜发光'
-        : (state.finaleScheduled ? '完全体正在醒来…' : '轻点发光的心愿物，点亮全部心愿');
+        : (state.finaleScheduled ? '完全体正在醒来…' : '点击闪光的部分 · 点亮全部心愿');
     }
   }
 
@@ -883,6 +891,40 @@
     '}'
   ].join('\n');
 
+  var GLINT_VERT = [
+    'uniform float uPointScale;',
+    'attribute vec3 aColor;',
+    'attribute float aSize;',
+    'attribute float aAlpha;',
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  vec4 mv = modelViewMatrix * vec4(position, 1.0);',
+    '  gl_Position = projectionMatrix * mv;',
+    '  gl_PointSize = clamp(aSize * uPointScale / max(1.0, -mv.z), 1.0, 86.0);',
+    '  vColor = aColor;',
+    '  vAlpha = aAlpha;',
+    '}'
+  ].join('\n');
+
+  var GLINT_FRAG = [
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  vec2 c = gl_PointCoord - 0.5;',
+    '  vec2 a = abs(c);',
+    '  float d = length(c) * 2.0;',
+    '  if (d > 1.0) discard;',
+    '  float h = max(0.0, 1.0 - a.y * 24.0) * (1.0 - smoothstep(0.24, 0.5, a.x));',
+    '  float v = max(0.0, 1.0 - a.x * 24.0) * (1.0 - smoothstep(0.24, 0.5, a.y));',
+    '  float core = 1.0 - smoothstep(0.0, 0.16, d);',
+    '  float glow = pow(max(0.0, 1.0 - d), 3.2);',
+    '  float star = max(h, v) + glow * 0.75 + core * 0.65;',
+    '  gl_FragColor = vec4(vColor * star * vAlpha, 1.0);',
+    '  #include <colorspace_fragment>',
+    '}'
+  ].join('\n');
+
   function makePointsMaterial(vert, frag, extraUniforms) {
     var uniforms = {
       uTime: shared.uTime,
@@ -982,6 +1024,7 @@
     buildFlakes();
     buildGifts();
     buildBursts();
+    buildGlints();
 
     els.canvas.addEventListener('webglcontextlost', function (e) {
       e.preventDefault();
@@ -1569,7 +1612,7 @@
 
     starItem = {
       type: 'star', id: items.length, root: starRoot, radius: 0.64, pop: 0, spinVel: 0,
-      hover: 0, collected: false, category: 'star', sfxMidi: 96, label: '星星'
+      hover: 0, collected: false, category: 'star', sfxMidi: 96, label: '星星', hintColor: new THREE.Color('#ffe6ad')
     };
     items.push(starItem);
     starItem.id = items.length - 1;
@@ -1670,7 +1713,7 @@
         order: order, delay: 0.035 + order * 0.48,
         pop: 0, spin: rng() * TAU, spinVel: 0, hover: 0,
         collected: false, category: null, sfxMidi: pal.spec.midi + (i % 8 >= 4 ? 12 : 0),
-        palette: pal, label: '挂饰'
+        palette: pal, label: '挂饰', hintColor: pal.glowColor.clone(), baseGlowColor: pal.glowColor.clone()
       };
       items.push(item);
       ornaments.push(item);
@@ -1748,7 +1791,7 @@
         pop: 0, spin: rng() * TAU, spinVel: 0, hover: 0,
         collected: false, sfxMidi: midis[i % midis.length],
         palette: { burstColor: burstColors[0], glowColor: glowColor, spec: { midi: midis[i % midis.length] } },
-        burstColors: burstColors, label: '愿望球'
+        burstColors: burstColors, label: '愿望球', hintColor: glowColor.clone(), baseGlowColor: glowColor.clone()
       };
       items.push(item);
       ornaments.push(item);
@@ -1834,6 +1877,7 @@
         category: 'lantern', unlocked: false, lit: 0,
         unlitColor: unlitColor, litColor: litColor, glowColor: new THREE.Color(def.glow),
         unlitGlowColor: new THREE.Color('#6d9fff'), unlitEmissive: unlitEmissive.clone(), glowCss: def.glow,
+        hintColor: new THREE.Color('#b6d8ff'),
         order: ord, delay: 0.2 + ord * 0.34, pop: 0, hover: 0,
         collected: false, phase: rng() * TAU, index: i, sfxMidi: midis[i % midis.length],
         burstColors: [new THREE.Color(def.glow), cream.clone(), new THREE.Color('#ffd27a')],
@@ -1894,7 +1938,7 @@
         spinSpeed: (rng() < 0.5 ? -1 : 1) * (0.10 + rng() * 0.14), spinAngle: rng() * TAU, spinVel: 0,
         pop: 0, hover: 0, delay: 0.22 + order * 0.36,
         collected: false, category: 'flake', sfxMidi: 96 + (i % 5) * 2,
-        burstColor: color.clone(), label: '雪花'
+        burstColor: color.clone(), hintColor: color.clone(), label: '雪花'
       };
       items.push(item);
       flakes.push(item);
@@ -2011,6 +2055,7 @@
         unlocked: false, open: 0, tokenT: 0,
         token: token, tokenBaseY: token.position.y, tokenBaseScale: tokenBaseScale[sp.token],
         tokenType: sp.token, tokenGlowMat: tokenGlowMat, tokenGlow: tokenGlow, tokenMesh: tokenMesh,
+        tokenBaseColor: new THREE.Color(sp.glow), hintColor: new THREE.Color(sp.glow),
         tokenSpin: (i % 2 ? 1 : -1) * (0.55 + i * 0.08), toast: sp.toast,
         order: i / specs.length, delay: 0.15 + i * 0.07, pop: 0, hover: 0,
         collected: false, burstColors: [
@@ -2126,6 +2171,35 @@
     finalePoints.frustumCulled = false;
     finalePoints.renderOrder = 5;
     scene.add(finalePoints);
+  }
+
+  function buildGlints() {
+    glintCapacity = Math.max(3, items.length * 3);
+    var pos = new Float32Array(glintCapacity * 3);
+    var colors = new Float32Array(glintCapacity * 3);
+    var sizes = new Float32Array(glintCapacity);
+    var alphas = new Float32Array(glintCapacity);
+    glintGeo = new THREE.BufferGeometry();
+    glintGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    glintGeo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3).setUsage(THREE.DynamicDrawUsage));
+    glintGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1).setUsage(THREE.DynamicDrawUsage));
+    glintGeo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1).setUsage(THREE.DynamicDrawUsage));
+    glintGeo.setDrawRange(0, 0);
+    glintMat = new THREE.ShaderMaterial({
+      uniforms: { uPointScale: shared.uPointScale },
+      vertexShader: GLINT_VERT,
+      fragmentShader: GLINT_FRAG,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false
+    });
+    glintPoints = new THREE.Points(glintGeo, glintMat);
+    glintPoints.frustumCulled = false;
+    glintPoints.renderOrder = 7;
+    glintPoints.visible = false;
+    scene.add(glintPoints);
   }
 
   /* --------------------------- burst particles --------------------------- */
@@ -2349,7 +2423,7 @@
     state.finaleT = 0;
     state.complete = true;
     updateWishUI();
-    showToast('心愿圆满，圣诞树完全体已解锁 ✨', 5200);
+    showToast('心愿圆满，圣诞树完全体已解锁 ✨', 3600);
     setTipVisible(false);
     if (Audio) Audio.sfxFinale();
     orbit.targetZoom = clamp(orbit.targetZoom * 1.075, 0.78, 1.24);
@@ -2377,12 +2451,16 @@
     triggerRipple(0, 0, '#ffd27a', 11.5, 2.4, 0);
     triggerRipple(0, 0, '#ff9ed0', 9.5, 2.2, 0.22);
     triggerRipple(0, 0, '#9be9ff', 8.2, 2.0, 0.44);
+    // Everyone joins the finale: every decoration now carries the vivid
+    // iridescent shimmer that completed items had earned one by one.
+    for (var t = 0; t < items.length; t++) items[t].touched = true;
     if (starItem) { starItem.pop = 0.0001; starItem.spinVel = 2.2; }
     for (var l = 0; l < lanterns.length; l++) lanterns[l].pop = Math.max(lanterns[l].pop, 0.0001 + l * 0.045);
   }
 
   function interact(item) {
     if (!item || state.phase !== 'open') return;
+    item.touched = true;
     var pos = itemWorldPos(item).clone();
     if (item.type === 'star') {
       item.pop = 0.0001;
@@ -2449,7 +2527,7 @@
     orbit.lastInput = visualTime;
 
     if (source === 'gesture') showToast('手势识别成功，圣诞树为你绽放 ✨', 3000);
-    else showToast('圣诞树绽放啦，点亮心愿收集完全体吧 ✨', 3200);
+    else showToast('圣诞树绽放啦，点击闪光的部分收集心愿吧 ✨', 3400);
 
     if (Audio) {
       Audio.toFestive();
@@ -3504,6 +3582,101 @@
     }
   }
 
+  function iridescentColor(time, phase, out, sat, light) {
+    var h = (time * 0.045 + phase) % 1;
+    if (h < 0) h += 1;
+    out.setHSL(h, sat == null ? 0.72 : sat, light == null ? 0.74 : light);
+    return out;
+  }
+
+  function updateGlints() {
+    if (!glintPoints) return;
+    if (state.phase !== 'open') {
+      glintPoints.visible = false;
+      return;
+    }
+    glintPoints.visible = true;
+    var pa = glintGeo.attributes.position.array;
+    var ca = glintGeo.attributes.aColor.array;
+    var sa = glintGeo.attributes.aSize.array;
+    var aa = glintGeo.attributes.aAlpha.array;
+    var n = 0;
+    var fin = state.finale ? shared.uFinale.value : 0;
+
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it.root.visible) continue;
+      var m = it.root.matrixWorld.elements;
+      var cx = m[12], cy = m[13], cz = m[14];
+      if (it.type === 'star') cy += 0.2;
+      if (it.type === 'gift') {
+        if (it.token && it.token.visible) {
+          var tm = it.token.matrixWorld.elements;
+          cx = tm[12]; cy = tm[13]; cz = tm[14];
+        } else {
+          cy += it.height * 0.78 + 0.16;
+        }
+      }
+      var seed = i * 1.618 + 0.7;
+      var isTarget = !!it.category;
+      var tint = it.hintColor || tempColor.set(0xffffff);
+
+      if (!it.touched) {
+        // A gentle, slow glint says "I can be touched" without competing
+        // with the completed items' vivid iridescent sparkle.
+        var tw = Math.pow(0.5 + 0.5 * Math.sin(visualTime * 1.55 + seed * 2.0), 4.0);
+        var hintAlpha = isTarget ? (0.08 + 0.42 * tw) : (0.02 + 0.12 * tw);
+        var hintSize = (isTarget ? 0.54 : 0.34) * (0.88 + 0.25 * tw);
+        if (it.type === 'star') hintAlpha *= 0.75;
+        // Pull the glint a little toward the camera so it is not swallowed by
+        // the opaque ornament/gift mesh at the item's centre.
+        var hintOffset = 0.42;
+        if (it.type === 'gift') hintOffset = 0.5;
+        else if (it.type === 'star') hintOffset = 0.68;
+        else if (it.type === 'flock') hintOffset = 0.12;
+        else if (it.type === 'lantern' || it.type === 'ornament') hintOffset = it.radius * 1.3;
+        var dxc = camera.position.x - cx, dyc = camera.position.y - cy, dzc = camera.position.z - cz;
+        var dl = Math.sqrt(dxc * dxc + dyc * dyc + dzc * dzc) || 1;
+        cx += (dxc / dl) * hintOffset;
+        cy += (dyc / dl) * hintOffset;
+        cz += (dzc / dl) * hintOffset;
+        pa[n * 3] = cx; pa[n * 3 + 1] = cy; pa[n * 3 + 2] = cz;
+        ca[n * 3] = tint.r; ca[n * 3 + 1] = tint.g; ca[n * 3 + 2] = tint.b;
+        sa[n] = hintSize;
+        aa[n] = clamp(hintAlpha, 0, 1);
+        n++;
+      } else {
+        // Touched: three orbiting pastel-rainbow sparkles, larger and brighter.
+        var baseR = 0.3;
+        if (it.type === 'gift') baseR = 0.40;
+        else if (it.type === 'star') baseR = 0.76;
+        else if (it.type === 'flock') baseR = 0.46;
+        else if (it.type === 'lantern') baseR = 0.36;
+        else if (it.type === 'ornament') baseR = it.special ? 0.33 : 0.29;
+        for (var k = 0; k < 3; k++) {
+          var ang = visualTime * (0.7 + k * 0.13) + seed + k * TAU / 3;
+          var rad = baseR * (0.94 + 0.18 * Math.sin(visualTime * 1.25 + seed + k * 2.1));
+          var twk = 0.5 + 0.5 * Math.sin(visualTime * 2.3 + seed + k * 2.0);
+          pa[n * 3] = cx + Math.cos(ang) * rad;
+          pa[n * 3 + 1] = cy + Math.sin(visualTime * 1.7 + seed * 1.3 + k * 2.0) * baseR * 0.34;
+          pa[n * 3 + 2] = cz + Math.sin(ang) * rad;
+          iridescentColor(visualTime, seed * 0.137 + k * 0.33, tempRainbow, 0.84, 0.64);
+          tempColor.copy(tint).lerp(tempRainbow, 0.82);
+          ca[n * 3] = tempColor.r; ca[n * 3 + 1] = tempColor.g; ca[n * 3 + 2] = tempColor.b;
+          sa[n] = (0.40 + 0.14 * Math.sin(visualTime * 1.8 + seed + k * 1.7)) * (it.type === 'star' ? 1.25 : 1) * (1 + 0.08 * fin);
+          aa[n] = clamp((0.30 + 0.44 * twk) * (1 + 0.12 * fin), 0, 1);
+          n++;
+        }
+      }
+    }
+
+    glintGeo.setDrawRange(0, n);
+    glintGeo.attributes.position.needsUpdate = true;
+    glintGeo.attributes.aColor.needsUpdate = true;
+    glintGeo.attributes.aSize.needsUpdate = true;
+    glintGeo.attributes.aAlpha.needsUpdate = true;
+  }
+
   function updateOrnaments(dt, openT, phase) {
     var fin = state.finale ? shared.uFinale.value : 0;
     for (var i = 0; i < ornaments.length; i++) {
@@ -3536,7 +3709,16 @@
       it.root.position.lerpVectors(it.inner, it.home, easeOutCubic(local));
       it.root.position.y += 0.04 * pulse;
       it.root.rotation.y = it.spin;
-      it.glowMat.opacity = clamp(0.19 * local + 0.13 * it.hover + 0.34 * pulse + 0.16 * fin + 0.36 * wave, 0, 1.2);
+      var glowAlpha = 0.19 * local + 0.13 * it.hover + 0.34 * pulse + 0.16 * fin + 0.36 * wave;
+      if (it.touched) {
+        iridescentColor(visualTime, it.order * 0.17 + it.spin * 0.06, tempRainbow, 0.72, 0.76);
+        it.glowMat.color.copy(it.baseGlowColor).lerp(tempRainbow, 0.42);
+        glowAlpha += 0.15 + 0.07 * Math.sin(visualTime * 2.0 + i * 1.7);
+      } else {
+        it.glowMat.color.copy(it.baseGlowColor);
+        if (it.category) glowAlpha += 0.06 * (0.5 + 0.5 * Math.sin(visualTime * 1.8 + i * 1.3));
+      }
+      it.glowMat.opacity = clamp(glowAlpha, 0, 1.25);
     }
   }
 
@@ -3565,13 +3747,19 @@
       it.spinAngle += (it.spinSpeed + it.spinVel) * dt;
       it.spinVel *= Math.exp(-dt * 2.6);
       it.mat.rotation = it.spinAngle;
+      if (it.touched) {
+        iridescentColor(visualTime, i * 0.19 + 0.2, tempRainbow, 0.68, 0.80);
+        it.mat.color.copy(it.burstColor).lerp(tempRainbow, 0.4);
+      } else {
+        it.mat.color.copy(it.burstColor);
+      }
 
       var y = it.baseY + Math.sin(it.phase + visualTime * it.bobSpeed) * it.bobAmp;
       it.root.position.set(Math.cos(it.angle) * it.radius, y, Math.sin(it.angle) * it.radius);
       var reveal = easeOutBack(local);
       var scale = it.size * Math.max(0.001, reveal) * (1 + 0.16 * pulse + 0.10 * it.hover + 0.08 * fin + 0.14 * wave);
       it.root.scale.setScalar(scale);
-      it.mat.opacity = clamp(0.92 + 0.08 * pulse + 0.05 * fin, 0, 1);
+      it.mat.opacity = clamp(0.92 + 0.08 * pulse + 0.05 * fin + (it.touched ? 0.05 : 0), 0, 1);
     }
   }
 
@@ -3622,6 +3810,12 @@
           it.token.position.y = it.tokenBaseY + Math.sin(visualTime * 0.9 + it.order * 5) * 0.07;
           it.token.rotation.y += dt * (0.55 + it.tokenSpin * 0.2 + fin * 0.2);
           it.token.rotation.z = Math.sin(visualTime * 0.7 + it.order * 4) * 0.08;
+          if (it.touched) {
+            iridescentColor(visualTime, it.order * 0.23 + 0.15, tempRainbow, 0.7, 0.79);
+            it.tokenGlowMat.color.copy(it.tokenBaseColor).lerp(tempRainbow, 0.36);
+          } else {
+            it.tokenGlowMat.color.copy(it.tokenBaseColor);
+          }
           it.tokenGlowMat.opacity = clamp(0.45 + 0.25 * it.tokenT + 0.25 * popArc + 0.14 * fin + 0.25 * wave, 0, 1.1);
         }
       }
@@ -3656,9 +3850,13 @@
       it.material.emissive.copy(it.unlitEmissive).lerp(it.litColor, it.lit);
       it.material.emissiveIntensity = 0.42 + 1.45 * it.lit + 0.2 * it.hover + 0.24 * fin + 0.35 * wave;
       it.glowMat.color.copy(it.unlitGlowColor).lerp(it.glowColor, it.lit);
+      if (it.touched) {
+        iridescentColor(visualTime, it.index * 0.21 + 0.35, tempRainbow, 0.68, 0.78);
+        it.glowMat.color.lerp(tempRainbow, 0.26);
+      }
 
       var invite = (1 - it.lit) * (0.11 + 0.05 * Math.sin(visualTime * 2.15 + it.phase));
-      it.glowMat.opacity = clamp(0.10 * local + invite + 0.84 * it.lit + 0.15 * it.hover + 0.30 * pulse + 0.16 * fin + 0.25 * wave, 0, 1.1);
+      it.glowMat.opacity = clamp(0.10 * local + invite + 0.84 * it.lit + (it.touched ? 0.08 : 0) + 0.15 * it.hover + 0.30 * pulse + 0.16 * fin + 0.25 * wave, 0, 1.1);
 
       var reveal = easeOutBack(local);
       var scale = it.radius * Math.max(0.001, reveal) * (1 + 0.22 * pulse + 0.055 * it.hover + 0.05 * fin + 0.1 * wave);
@@ -3706,6 +3904,14 @@
     starRays.scale.setScalar(5.1 * (1 + 0.2 * pulse + 0.16 * fin + 0.18 * finaleWave));
     starMat.emissiveIntensity = (opening ? lerp(0.8 + 0.5 * state.gesturePull, 1.6, local) : 0.8 + 0.5 * state.gesturePull) + 1.0 * pulse + 0.8 * fin + 1.1 * finaleWave;
     starLight.intensity = (opening ? lerp(6 + 6 * state.gesturePull, 12, local) : 6 + 6 * state.gesturePull) * (1 + 0.5 * pulse + 0.35 * fin + 0.35 * finaleWave);
+    if (it.touched) {
+      iridescentColor(visualTime, 0.22, tempRainbow, 0.66, 0.8);
+      starGlow.material.color.copy(STAR_GLOW_BASE).lerp(tempRainbow, 0.3);
+      starRays.material.color.copy(STAR_RAY_BASE).lerp(tempRainbow, 0.2);
+    } else {
+      starGlow.material.color.copy(STAR_GLOW_BASE);
+      starRays.material.color.copy(STAR_RAY_BASE);
+    }
   }
 
   function updateReflection() {
@@ -3765,7 +3971,10 @@
   function update(dt) {
     visualTime += dt;
     state.elapsed += dt;
-    if (state.finale) state.finaleT += dt;
+    if (state.finale) {
+      state.finaleT += dt;
+      if (state.finaleT > 4.1 && els.finaleTitle) els.finaleTitle.classList.add('is-show');
+    }
 
     // phase transitions
     if (state.phase === 'opening') {
@@ -3830,6 +4039,7 @@
 
     updateCamera(dt);
     updateMoon();
+    updateGlints();
   }
 
   /* ================================================================== */
@@ -3847,6 +4057,10 @@
           saved.push([it.token, it.token.visible]);
           it.token.visible = true;
         }
+      }
+      if (glintPoints) {
+        saved.push([glintPoints, glintPoints.visible]);
+        glintPoints.visible = true;
       }
       renderer.compile(scene, camera);
       for (var s = 0; s < saved.length; s++) saved[s][0].visible = saved[s][1];
@@ -3956,6 +4170,8 @@
       flakes: flakes,
       ornaments: ornaments,
       skyfx: skyFX,
+      glints: glintPoints,
+      glintCount: function () { return glintGeo ? glintGeo.drawRange.count : 0; },
       finale: function () { return { finale: state.finale, finaleT: state.finaleT, uFinale: shared.uFinale.value }; },
       pick: pickItem,
       toggleCamera: toggleCamera,
